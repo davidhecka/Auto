@@ -1,1 +1,314 @@
 // hier code einfügen
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Drift-Pokal</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #151923;
+      color: white;
+      font: 16px system-ui, sans-serif;
+    }
+    #anzeige {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      padding: 14px 18px;
+      background: #10131bcc;
+      border: 1px solid #ffffff30;
+      border-radius: 12px;
+      line-height: 1.7;
+      min-width: 210px;
+    }
+    #meldung {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      text-align: center;
+      pointer-events: none;
+      font-size: clamp(28px, 6vw, 64px);
+      font-weight: 800;
+      text-shadow: 0 4px 18px #000;
+    }
+    #hilfe {
+      position: fixed;
+      bottom: 14px;
+      left: 16px;
+      color: #e5e7eb;
+      background: #10131bcc;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div id="anzeige">
+    <strong>DRIFT-POKAL</strong><br>
+    Geschwindigkeit: <span id="tempo">0</span> km/h<br>
+    Gang: <span id="gang">1</span><br>
+    Drift-Punkte: <span id="punkte">0</span><br>
+    Runden: <span id="runden">0</span> / 3
+  </div>
+  <div id="meldung"></div>
+  <div id="hilfe">
+    WASD / Pfeile: fahren · Leertaste: driften · Shift: hochschalten<br>
+    R: Wettbewerb neu starten
+  </div>
+
+  <script type="module">
+    import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87b9dc);
+    scene.fog = new THREE.Fog(0x87b9dc, 90, 260);
+
+    const camera = new THREE.PerspectiveCamera(
+      65, window.innerWidth / window.innerHeight, 0.1, 500
+    );
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x526344, 2));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    sun.position.set(-30, 60, 20);
+    sun.castShadow = true;
+    scene.add(sun);
+
+    // Grasfläche
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(500, 500),
+      new THREE.MeshStandardMaterial({ color: 0x4a8751 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.08;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Runde Rennstrecke
+    const trackRadius = 42;
+    const trackWidth = 15;
+    const track = new THREE.Mesh(
+      new THREE.RingGeometry(trackRadius - trackWidth / 2,
+                             trackRadius + trackWidth / 2, 128),
+      new THREE.MeshStandardMaterial({ color: 0x34383d, side: THREE.DoubleSide })
+    );
+    track.rotation.x = -Math.PI / 2;
+    track.position.y = 0;
+    track.receiveShadow = true;
+    scene.add(track);
+
+    // Streckenmarkierungen
+    function makeRing(radius, color, thickness = 0.35) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(radius - thickness / 2,
+                               radius + thickness / 2, 128),
+        new THREE.MeshStandardMaterial({ color, side: THREE.DoubleSide })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.03;
+      scene.add(ring);
+    }
+    makeRing(trackRadius - trackWidth / 2 + 0.3, 0xf2f2e8);
+    makeRing(trackRadius + trackWidth / 2 - 0.3, 0xf2f2e8);
+
+    // Startlinie
+    const startLine = new THREE.Mesh(
+      new THREE.BoxGeometry(0.6, 0.05, trackWidth),
+      new THREE.MeshStandardMaterial({ color: 0xffffff })
+    );
+    startLine.position.set(trackRadius, 0.06, 0);
+    scene.add(startLine);
+
+    // Einfache Bäume rund um die Strecke
+    for (let i = 0; i < 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      const r = 57 + (i % 3) * 5;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+
+      const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.35, 0.5, 3, 8),
+        new THREE.MeshStandardMaterial({ color: 0x65452c })
+      );
+      trunk.position.set(x, 1.5, z);
+      trunk.castShadow = true;
+      scene.add(trunk);
+
+      const leaves = new THREE.Mesh(
+        new THREE.ConeGeometry(2.2, 5, 8),
+        new THREE.MeshStandardMaterial({ color: 0x24663b })
+      );
+      leaves.position.set(x, 5, z);
+      leaves.castShadow = true;
+      scene.add(leaves);
+    }
+
+    // Auto
+    const car = new THREE.Group();
+    const red = new THREE.MeshStandardMaterial({ color: 0xe34234, metalness: 0.25 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x20252b });
+    const glass = new THREE.MeshStandardMaterial({
+      color: 0x9edaf2, metalness: 0.2, roughness: 0.15
+    });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.8, 4.2), red);
+    body.position.y = 0.8;
+    body.castShadow = true;
+    car.add(body);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.75, 2), glass);
+    cabin.position.set(0, 1.45, -0.25);
+    cabin.castShadow = true;
+    car.add(cabin);
+
+    const wheels = [];
+    for (const x of [-1.2, 1.2]) {
+      for (const z of [-1.35, 1.35]) {
+        const wheel = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.42, 0.42, 0.32, 16),
+          dark
+        );
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(x, 0.43, z);
+        wheel.castShadow = true;
+        car.add(wheel);
+        wheels.push(wheel);
+      }
+    }
+
+    car.position.set(trackRadius, 0, 0);
+    scene.add(car);
+
+    const keys = {};
+    addEventListener("keydown", e => {
+      keys[e.key.toLowerCase()] = true;
+      if (e.key === " ") e.preventDefault();
+      if (e.key.toLowerCase() === "r") resetGame();
+      if (e.key === "Shift") gear = Math.min(5, gear + 1);
+    });
+    addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
+
+    const $ = id => document.getElementById(id);
+    let speed = 0;
+    let heading = 0;
+    let gear = 1;
+    let score = 0;
+    let laps = 0;
+    let previousAngle = 0;
+    let finished = false;
+    let lastDrift = 0;
+
+    function resetGame() {
+      speed = 0;
+      heading = 0;
+      gear = 1;
+      score = 0;
+      laps = 0;
+      previousAngle = 0;
+      finished = false;
+      car.position.set(trackRadius, 0, 0);
+      car.rotation.y = 0;
+      $("meldung").textContent = "";
+    }
+
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.04);
+
+      const forward = keys["w"] || keys["arrowup"];
+      const reverse = keys["s"] || keys["arrowdown"];
+      const left = keys["a"] || keys["arrowleft"];
+      const right = keys["d"] || keys["arrowright"];
+      const drifting = keys[" "];
+
+      if (!finished) {
+        if (forward) speed += 17 * dt;
+        if (reverse) speed -= 12 * dt;
+        if (!forward && !reverse) speed *= Math.pow(0.985, dt * 60);
+        speed = THREE.MathUtils.clamp(speed, -12, 48);
+
+        const steering = (left ? 1 : 0) - (right ? 1 : 0);
+        const grip = drifting ? 0.72 : 1;
+        heading += steering * speed * 0.018 * grip * dt * 60;
+
+        car.rotation.y = heading;
+        car.position.x += Math.sin(heading) * speed * dt;
+        car.position.z += Math.cos(heading) * speed * dt;
+
+        // Drift-Punkte bij draaien met Geschwindigkeit
+        if (drifting && Math.abs(speed) > 8 && steering !== 0) {
+          score += Math.round(Math.abs(speed) * Math.abs(steering) * 0.8);
+          lastDrift = 1.2;
+        }
+        lastDrift = Math.max(0, lastDrift - dt);
+
+        // Runde zählen, wenn das Auto die Startlinie überquert
+        const angle = Math.atan2(car.position.z, car.position.x);
+        let delta = angle - previousAngle;
+        if (delta > Math.PI) delta -= Math.PI * 2;
+        if (delta < -Math.PI) delta += Math.PI * 2;
+
+        if (Math.abs(car.position.length() - trackRadius) < trackWidth) {
+          if (previousAngle > 2.5 && angle < -2.5 && speed > 5) {
+            laps++;
+            if (laps >= 3) {
+              finished = true;
+              $("meldung").innerHTML = score >= 500
+                ? "🏆 POKAL GEWONNEN!<br><small>Drücke R für ein neues Rennen</small>"
+                : "ZIEL ERREICHT!<br><small>Drücke R für ein neues Rennen</small>";
+            }
+          }
+        }
+        previousAngle = angle;
+
+        // Sanft zurück auf die Strecke lenken, wenn man weit hinausfährt
+        const radius = Math.hypot(car.position.x, car.position.z);
+        if (radius > 78) {
+          car.position.x *= 0.98;
+          car.position.z *= 0.98;
+          speed *= 0.97;
+        }
+      }
+
+      // Räder drehen
+      for (const wheel of wheels) wheel.rotation.x += speed * dt;
+
+      $("tempo").textContent = Math.round(Math.abs(speed) * 3.6);
+      $("gang").textContent = gear;
+      $("punkte").textContent = score;
+      $("runden").textContent = laps;
+
+      // Kamera folgt dem Auto
+      const behind = new THREE.Vector3(
+        car.position.x - Math.sin(heading) * 10,
+        6,
+        car.position.z - Math.cos(heading) * 10
+      );
+      camera.position.lerp(behind, 1 - Math.pow(0.001, dt));
+      camera.lookAt(car.position.x, 1, car.position.z);
+
+      renderer.render(scene, camera);
+    }
+
+    addEventListener("resize", () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>
